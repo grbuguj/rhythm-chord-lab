@@ -408,9 +408,9 @@ function gridFloor(t){ const eb=B(); return phase+Math.floor((t-phase)/eb)*eb; }
 let bigErrN=0;
 function nextBeatEnd(t0){
   const eb=B(), tgt=t0+eb, g=phase+Math.round((tgt-phase)/eb)*eb, err=g-tgt;
-  if(Math.abs(err) > 0.2*eb){ if(++bigErrN>=6){ bigErrN=0; return g; } return tgt; }  // 계속 크게 어긋나면 그때만 맞춤
+  if(Math.abs(err) > 0.15*eb){ if(++bigErrN>=3){ bigErrN=0; return g; } return tgt + 0.5*Math.sign(err)*0.06*eb; }  // 3박 연속 크게 어긋나면 바로 맞춤
   bigErrN=0;
-  return tgt + Math.max(-0.03*eb, Math.min(0.03*eb, 0.25*err));
+  return tgt + Math.max(-0.06*eb, Math.min(0.06*eb, 0.5*err));
 }
 function showBpm(){ const e=$('bpm'); if(e) e.textContent='♩ '+Math.round(60/B()); }
 
@@ -428,7 +428,8 @@ function analyzeTick(){
 
   // --- 전대역 온셋 세기: 킥·스네어·하이햇이 새로 튀어나오는 정도 ---
   envAnalyser.getFloatFrequencyData(envSpec);
-  let fx=0; for(let k=2;k<200;k++){ const a=Math.max(envSpec[k],-90), b=envPrev[k]; if(a>b) fx+=a-b; envPrev[k]=a; }
+  // 킥(저음)·스네어(중음)를 하이햇(고음)보다 크게 — 엇박 하이햇에 끌려 반 박 어긋나는 것 방지
+  let fx=0; for(let k=2;k<200;k++){ const a=Math.max(envSpec[k],-90), b=envPrev[k]; if(a>b) fx+=(a-b)*(k<6?3:k<45?1:0.4); envPrev[k]=a; }
   envT.push(now+0.003); envV.push(fx);   // 측정상 실제 박보다 ~15ms 빨라서 보정
   while(envT.length && envT[0]<now-20){ envT.shift(); envV.shift(); }
 
@@ -500,15 +501,26 @@ function estimateTempo(now){
   if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.9 + est*0.1; bpCandN=0; }
   else if(bpCand && Math.abs(est-bpCand)/bpCand < 0.05){ if(++bpCandN>=3){ bp=est; bpCandN=0; } }
   else { bpCand=est; bpCandN=1; }
-  // 박 위치: 최근 것에 가중치 두고 박 간격마다 온셋 세기 합이 최대인 오프셋
-  const P=bp/dt; let bo=0, bv=-1;
-  for(let o=0;o<P;o+=0.5){
-    let v=0, wk=1;
-    for(let k=0;;k++){ const i=Math.round(n-1-o-k*P); if(i<1) break; v+=wk*Math.max(y[i-1],y[i],y[i+1]||0); wk*=0.96; }
-    if(v>bv){ bv=v; bo=o; }
+  // 박 위치: 동적계획법 박 추적 (Ellis) — 템포가 조금 틀리거나 흔들려도 실제 온셋 자리를 따라감
+  let sd=0; for(let i=0;i<n;i++) sd+=y[i]*y[i]; sd=Math.sqrt(sd/n)||1;
+  const P=bp/dt, lo=Math.round(P*0.7), hi=Math.round(P*1.4), C=new Float32Array(n), from=new Int32Array(n).fill(-1);
+  for(let i=0;i<n;i++){
+    const o=y[i]/sd; let best=0, bj=-1;
+    for(let j=i-hi;j<=i-lo;j++){ if(j<0) continue; const r=Math.log((i-j)/P), v=C[j]-60*r*r; if(v>best){ best=v; bj=j; } }
+    C[i]=o+best; from[i]=bj;
   }
-  const tb=T0+(n-1-bo)*dt;
-  phase=((tb%bp)+bp)%bp;
+  // 끝부분 한 박 안에서 최고점 → 거꾸로 따라가며 박 목록
+  let ie=n-1, cm=-1; for(let i=Math.max(0,n-1-Math.round(P));i<n;i++){ if(C[i]>cm){ cm=C[i]; ie=i; } }
+  const bt=[]; for(let i=ie;i>=0&&bt.length<40;i=from[i]){ bt.push(i); if(from[i]<0) break; }
+  if(bt.length>=6){
+    const iv=[]; for(let k=0;k<Math.min(8,bt.length-1);k++) iv.push(bt[k]-bt[k+1]);
+    iv.sort((x,z)=>x-z); const lp=iv[iv.length>>1]*dt;
+    if(Math.abs(lp-bp)/bp<0.06) bp = bp*0.7 + lp*0.3;     // 실제 박 간격으로 템포 미세 보정
+    // 최근 6박에 직선 맞춤(박 시각 = a + k·간격) → 마지막 바로 전 박 위치를 기준점으로 (한 박의 흔들림에 덜 민감)
+    const m=Math.min(6,bt.length); let sx=0,sy=0,sxx=0,sxy=0; for(let k=0;k<m;k++){ const tk=T0+bt[k]*dt; sx+=k; sy+=tk; sxx+=k*k; sxy+=k*tk; }
+    const sl=(m*sxy-sx*sy)/(m*sxx-sx*sx), ic=(sy-sl*sx)/m;
+    phase = ic + sl*1;
+  }
   showBpm();
 }
 
@@ -595,7 +607,7 @@ function resegment(now){
   segments=seg;
 }
 
-window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.lvl]), clk:[beatG, acc?acc.t1:0, B()], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
+window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.lvl]), clk:[beatG, acc?acc.t1:0, B()], est:[phase, bp], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
 
 // ---------- Rendering ----------
 const tl=$('timeline'), bd=$('board'), tctx=tl.getContext('2d'), bctx=bd.getContext('2d');
@@ -680,7 +692,9 @@ function frame(){
 
   // find current / next
   let ci=-1; for(let i=segments.length-1;i>=0;i--){ if(segments[i].t<=playT){ci=i;break;} }
-  const cur = ci>=0?segments[ci]:null, nxt = segments[ci+1]||null;
+  // 확정된 구간까지만 보여줌 — 화면에 한 번 나온 악보는 다시 안 바뀌게
+  const tentT = frozenN<beats.length ? beats[frozenN].t : acc ? acc.t0 : Infinity;
+  const cur = ci>=0?segments[ci]:null, nxt0 = segments[ci+1]||null, nxt = nxt0 && nxt0.t<tentT ? nxt0 : null;
   curDisp = dispOf(cur);
   const nxtDisp = dispOf(nxt);
   const key = (curDisp?curDisp.name+curDisp.hi:'-')+level;
@@ -706,7 +720,7 @@ function frame(){
   lastPlayT = playT;
 
   // ---- play events (what to hit) ----
-  const ev = running ? buildEvents(playT-5, now-syncOff) : [];
+  const ev = running ? buildEvents(playT-5, tentT+B()).filter(e=>e.t<tentT) : [];
   // 기타소리: 음악이 딜레이에서 나오는 바로 그 오디오 시각(e.t+딜레이)에 샘플 단위로 예약
   if(gtrOn && running){
     for(const e of ev){
@@ -721,13 +735,12 @@ function frame(){
   const X = t => hitX + (t-playT)*pps;
   const capX = X(now-syncOff);
   if(running && capX<W){ tctx.fillStyle='#ffffff08'; tctx.fillRect(capX,0,W,H); }
-  const tentT = frozenN<beats.length ? beats[frozenN].t : acc ? acc.t0 : Infinity;
   const tentX = X(tentT);
-  if(running && tentX<W){ tctx.fillStyle='#ffffff06'; tctx.fillRect(tentX,0,W,H); tctx.fillStyle='#8a87a0'; tctx.font='600 11px system-ui'; tctx.textAlign='left'; tctx.textBaseline='bottom'; tctx.fillText('분석 중', tentX+6, H-30); }
+  if(running && tentX<W){ tctx.fillStyle='#ffffff06'; tctx.fillRect(tentX,0,W,H); tctx.fillStyle='#8a87a0'; tctx.font='600 11px system-ui'; tctx.textAlign='left'; tctx.textBaseline='bottom'; tctx.fillText('분석 중… (확정되면 나타남)', tentX+6, H-30); }
   // chord band
   for(let i=0;i<segments.length;i++){
-    const sg=segments[i]; if(sg.name==='N') continue;
-    const x0=X(sg.t), x1=Math.min(X(segments[i+1]?segments[i+1].t:now-syncOff), W+50);
+    const sg=segments[i]; if(sg.name==='N' || sg.t>=tentT) continue;
+    const x0=X(sg.t), x1=Math.min(X(segments[i+1]?segments[i+1].t:now-syncOff), X(tentT), W+50);
     if(x1<-50||x0>W) continue;
     const past = x1<hitX, active = sg===cur, tent = sg.t>=tentT;
     tctx.fillStyle = active?'#ff3d7f40':past?'#ffffff0a':tent?'#38e0c40c':sg.hi?'#ffc85733':'#38e0c422';
