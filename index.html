@@ -377,7 +377,7 @@ let keyCh=new Float32Array(12), keyPc=-1, keyBeats=0;
 let prevLow=0, fluxHist=[], lastOnset=-1, tick=0;
 
 function resetState(){
-  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0;
+  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0; bigErrN=0;
   bp=0.7; phase=0; bpCand=0; bpCandN=0; barOff=0;
   keyCh.fill(0); keyPc=-1; keyBeats=0;
   prevLow=0; fluxHist=[]; lastOnset=-1;
@@ -397,7 +397,15 @@ for(let k=0;k<12;k++){ const set=new Set(MAJ.map(x=>(x+k)%12)); DIA.push(CAND.ma
 
 const B = () => bp*tempoMul;
 function gridFloor(t){ const eb=B(); return phase+Math.floor((t-phase)/eb)*eb; }
-function nextGrid(t){ const eb=B(); return phase+(Math.floor((t+0.5*eb-phase)/eb)+1)*eb; }
+// 박 시계: 메트로놈처럼 일정하게 가고, 킥으로 추정한 박 위치와 어긋난 만큼만 조금씩 따라감
+// (예전엔 박마다 추정 위치로 바로 점프해서 앞으로 올 악보가 통째로 밀렸음)
+let bigErrN=0;
+function nextBeatEnd(t0){
+  const eb=B(), tgt=t0+eb, g=phase+Math.round((tgt-phase)/eb)*eb, err=g-tgt;
+  if(Math.abs(err) > 0.2*eb){ if(++bigErrN>=6){ bigErrN=0; return g; } return tgt; }  // 계속 크게 어긋나면 그때만 맞춤
+  bigErrN=0;
+  return tgt + Math.max(-0.03*eb, Math.min(0.03*eb, 0.25*err));
+}
 function showBpm(){ const e=$('bpm'); if(e) e.textContent='♩ '+Math.round(60/B()); }
 
 function analyzeTick(){
@@ -430,8 +438,8 @@ function analyzeTick(){
   // --- 박자 단위로 모으기 ---
   const ft = now - FFT_LAG;
   if(!acc) acc = newAcc(gridFloor(ft));
-  let nb = nextGrid(acc.t0), fin=false;
-  while(ft >= nb){ finishBeat(nb); acc = newAcc(nb); nb = nextGrid(nb); fin=true; }
+  let fin=false;
+  while(ft >= acc.t1){ const t1=acc.t1; finishBeat(t1); acc = newAcc(t1); fin=true; }
   if(!silent){
     let n=0; for(const v of ch) n+=v*v; n=Math.sqrt(n)||1;
     let bm=0; for(const v of bs) bm=Math.max(bm,v); bm=bm||1;
@@ -441,7 +449,7 @@ function analyzeTick(){
   if(fin){ estimateTempo(now); resegment(now); }
   while(onsets.length && onsets[0]<now-40) onsets.shift();
 }
-function newAcc(t0){ return {t0, ch:new Float32Array(12), bs:new Float32Array(12), n:0, sil:0, e:0}; }
+function newAcc(t0){ return {t0, t1:nextBeatEnd(t0), ch:new Float32Array(12), bs:new Float32Array(12), n:0, sil:0, e:0}; }
 function finishBeat(t1){
   const silent = acc.n < Math.max(1,(acc.n+acc.sil)*0.3);
   beats.push({t:acc.t0, t1, ch:acc.ch, bs:acc.bs, silent, g:beatG++, ci:-1, hi:false, e: acc.n ? 10*Math.log10(acc.e/acc.n+1e-12) : -120});
@@ -466,7 +474,7 @@ function estimateTempo(now){
     const s = v/K * Math.exp(-0.5*Math.pow(Math.log2(p/0.6)/0.6,2));
     if(s>bestS){ bestS=s; est=p; }
   }
-  if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.8 + est*0.2; bpCandN=0; }
+  if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.93 + est*0.07; bpCandN=0; }
   else if(bpCand && Math.abs(est-bpCand)/bpCand < 0.05){ if(++bpCandN>=3){ bp=est; bpCandN=0; } }
   else { bpCand=est; bpCandN=1; }
   let re=0, im=0; for(const o of os){ const a=2*Math.PI*o/bp; re+=Math.cos(a); im+=Math.sin(a); }
@@ -553,7 +561,7 @@ function resegment(now){
   segments=seg;
 }
 
-window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.hi?1:0]), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
+window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.hi?1:0]), clk:[beatG, acc?acc.t1:0, B()], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
 
 // ---------- Rendering ----------
 const tl=$('timeline'), bd=$('board'), tctx=tl.getContext('2d'), bctx=bd.getContext('2d');
@@ -576,7 +584,7 @@ function segAt(t){ let r=null; for(const g of segments){ if(g.t<=t) r=g; else br
 // 박 그리드 (지난 박 + 지금 박 + 앞으로 이어질 박)
 function gridAt(from, to){
   const G=[]; for(const b of beats) if(b.t>=from && b.t<=to) G.push({t:b.t, g:b.g});
-  if(acc){ const eb=B(); let t=acc.t0, g=beatG; while(t<=to){ if(t>=from) G.push({t,g}); t+=eb; g++; } }
+  if(acc){ const eb=B(); let t=acc.t0, g=beatG; if(t>=from&&t<=to) G.push({t,g}); t=acc.t1; g++; while(t<=to){ if(t>=from) G.push({t,g}); t+=eb; g++; } }
   return G;
 }
 // 치는 타이밍: 킥이 아니라 박 그리드에 맞춰 일정하게 (4비트 ↓↓↓↓ / 8비트 ↓↑↓↑)
