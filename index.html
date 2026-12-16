@@ -62,8 +62,10 @@
   <label class="ctl">딜레이 <input type="range" id="delay" min="0" max="8" step="0.5" value="5"><b id="delayV">5.0s</b></label>
   <label class="ctl">볼륨 <input type="range" id="vol" min="0" max="1.5" step="0.05" value="1"></label>
   <label class="ctl">싱크 <input type="range" id="sync" min="-0.6" max="0.6" step="0.05" value="0"><b id="syncV">0.00</b></label>
-  <div class="seg lv"><button data-lv="super">🐣 왕초보</button><button data-lv="easy" class="on">🙂 초보</button><button data-lv="mid">😎 보통</button></div>
-  <div class="seg pt"><button data-pt="strum" class="on">↓↑ 스트럼</button><button data-pt="arp">♪ 아르페지오</button></div>
+  <div class="seg lv"><button data-lv="super" class="on">🤘 파워코드</button><button data-lv="easy">🙂 초보</button><button data-lv="mid">😎 보통</button></div>
+  <div class="seg pt"><button data-pt="q4">↓ 4비트</button><button data-pt="e8" class="on">↓↑ 8비트</button><button data-pt="arp">♪ 아르페지오</button></div>
+  <div class="seg hd" title="코드가 바뀔 수 있는 최소 단위"><button data-hd="2">2박</button><button data-hd="4" class="on">1마디</button><button data-hd="8">2마디</button></div>
+  <div class="seg tp" title="템포가 반/두 배로 잡히면 눌러"><button id="tHalf">½</button><button id="bpm" disabled style="cursor:default">♩ --</button><button id="tDbl">×2</button></div>
   <button id="btnGtr">🎸 내 기타소리 OFF</button>
   <div class="spacer"></div>
   <div id="meter"><i></i></div>
@@ -96,10 +98,11 @@
     <li><b>🎧 탭 오디오 공유</b> → <b>"Chrome 탭"</b>에서 그 탭 고르고 <b>"탭 오디오도 공유"</b> 켜기</li>
     <li>원래 탭 소리는 꺼지고, 여기서 <b>5초 늦게</b> 나옴. 그 5초 동안 미리 코드를 분석해서 아래 지판에 <b>다음 코드가 뭔지 먼저</b> 보여줌</li>
     <li>가운데 <b>타브 악보</b>가 흘러감. 숫자가 흰 세로선에 닿을 때 그 줄·그 프렛을 치면 됨. ↓↑ = 다운/업 스트로크 (숫자 한 줄 = 한 번 치기)</li>
+    <li>코드는 <b>1마디</b>(기본) 단위로만 바뀜 — 멜로디 때문에 코드가 막 바뀌면 <b>2마디</b>, 진행이 빨라서 놓치면 <b>2박</b>으로. 치는 건 <b>4비트 ↓↓↓↓</b> / <b>8비트 ↓↑↓↑</b> 일정하게. 박이 너무 빠르거나 느리게 잡히면 <b>½ / ×2</b></li>
   </ol>
   <div class="warn">⚠ "전체 화면" 공유 말고 꼭 <b>탭</b>으로 공유해 (화면+시스템 오디오면 딜레이된 소리가 다시 잡혀서 무한 루프됨).<br>
   🙂 <b>초보</b> = 개방현 7th 코드(Am7, Dm7, Fmaj7…) 위주, 없으면 줄 3개짜리 쉬운 폼. 바레 없음.<br>
-  🐣 <b>왕초보</b> = 줄 2개짜리 파워코드(손가락 1~2개), 2박에 한 번씩 ↓만 치기.<br>
+  🤘 <b>파워코드</b>(기본) = 줄 2개짜리 파워코드. 예) G5 = 6번줄 3프렛 + 5번줄 5프렛, C5 = 5번줄 3프렛 + 4번줄 5프렛.<br>
   😎 <b>보통</b> = m9 · maj9 · 9 같은 4줄짜리 네오소울 폼. 단순한데 느낌 제일 잘 남.<br>
   🎸 <b>내 기타소리</b> 켜면 그 코드를 킥에 맞춰 직접 쳐서 들려줌 (따라 치기 연습용).<br>
   먼저 <b>▶ 데모 루프</b>로 잘 되는지 확인해봐.</div>
@@ -194,13 +197,16 @@ function voicing(root, q){
 const $ = id => document.getElementById(id);
 const els = {now:$('nowName'), nowSub:$('nowSub'), next:$('nextName'), countBar:$('countBar').firstElementChild,
   countTxt:$('countTxt'), prog:$('prog'), status:$('status'), meter:$('meter').firstElementChild};
-let level = 'easy', gtrOn = false, pattern = 'strum';
+let level = 'super', gtrOn = false, pattern = 'e8';
 let delaySec = 5, syncOff = 0;
 
 $('btnHelp').onclick = ()=> $('help').style.display='block';
 $('btnHelpClose').onclick = ()=> $('help').style.display='none';
 document.querySelectorAll('.seg.lv button').forEach(b=>b.onclick=()=>{ level=b.dataset.lv; document.querySelectorAll('.seg.lv button').forEach(x=>x.classList.toggle('on',x===b)); lastNowKey=''; });
 document.querySelectorAll('.seg.pt button').forEach(b=>b.onclick=()=>{ pattern=b.dataset.pt; document.querySelectorAll('.seg.pt button').forEach(x=>x.classList.toggle('on',x===b)); });
+document.querySelectorAll('.seg.hd button').forEach(b=>b.onclick=()=>{ hold=+b.dataset.hd; barOff%=hold; document.querySelectorAll('.seg.hd button').forEach(x=>x.classList.toggle('on',x===b)); });
+$('tHalf').onclick = ()=>{ tempoMul=Math.max(0.5,tempoMul/2); showBpm(); };
+$('tDbl').onclick = ()=>{ tempoMul=Math.min(2,tempoMul*2); showBpm(); };
 $('btnGtr').onclick = e => { gtrOn=!gtrOn; lastSched=0; e.target.classList.toggle('on',gtrOn); e.target.textContent='🎸 내 기타소리 '+(gtrOn?'ON':'OFF'); if(gtrOn){ ensureCtx(); ctx.resume(); } };
 $('delay').oninput = e => { delaySec=+e.target.value; $('delayV').textContent=delaySec.toFixed(1)+'s'; if(delayNode) delayNode.delayTime.setTargetAtTime(delaySec, ctx.currentTime, 0.05); };
 $('vol').oninput = e => { if(outGain) outGain.gain.value=+e.target.value; };
@@ -339,7 +345,7 @@ function makeDemo(){
       const i = bar%4, t=next;
       prog[i].forEach(m=>{ note(mf(m),t,beat*3.8,'triangle',0.13); note(mf(m+12),t+beat*2,beat*0.4,'sine',0.05); });
       note(mf(bass[i]),t,beat*1.8,'sine',0.35); note(mf(bass[i]),t+beat*2.5,beat*1.2,'sine',0.3);
-      kick(t); kick(t+beat*1.5); kick(t+beat*2.5); (window.__kicks=window.__kicks||[]).push(t,t+beat*1.5,t+beat*2.5);
+      kick(t); kick(t+beat*1.5); kick(t+beat*2); (window.__kicks=window.__kicks||[]).push(t,t+beat*1.5,t+beat*2);
       next += beat*4; bar++;
     }
   }
@@ -347,16 +353,23 @@ function makeDemo(){
   return {out, stop(){ alive=false; clearInterval(iv); setTimeout(()=>{try{out.disconnect();}catch(e){}},50); }};
 }
 
-// ---------- Analysis ----------
-let chromaS = new Float32Array(12), bassS = new Float32Array(12);
-let segments = [], onsets = [];
-let curName=null, pendName=null, pendStart=0, pendCount=0;
+// ---------- Analysis (박자 단위) ----------
+// 프레임(40ms)마다 코드를 바꾸지 않고, 박자마다 크로마를 모아서
+// "코드는 마디(또는 2박/2마디) 경계에서만 바뀜" 제약을 건 비터비로 코드 진행을 고른다.
+// 재생이 딜레이만큼 늦으니까 아직 안 나온 구간은 뒤에 들어온 박자까지 보고 다시 판단함.
+const FFT_LAG = 0.17;      // 16384 FFT 창 중심 지연(초)
+const CHG_P = 0.35;        // 코드 바꿀 때 벌점 — 클수록 덜 바뀜
+let beats=[], onsets=[], segments=[], acc=null, frozenN=0, beatG=0;
+let bp=0.7, phase=0, bpCand=0, bpCandN=0, tempoMul=1, hold=4, barOff=0;
+let keyCh=new Float32Array(12), keyPc=-1, keyBeats=0;
 let prevLow=0, fluxHist=[], lastOnset=-1, tick=0;
 
 function resetState(){
-  chromaS.fill(0); bassS.fill(0); segments=[]; onsets=[];
-  curName=pendName=null; pendCount=0; prevLow=0; fluxHist=[]; lastOnset=-1;
-  lastNowKey=''; els.prog.innerHTML='';
+  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0;
+  bp=0.7; phase=0; bpCand=0; bpCandN=0; barOff=0;
+  keyCh.fill(0); keyPc=-1; keyBeats=0;
+  prevLow=0; fluxHist=[]; lastOnset=-1;
+  lastNowKey=''; els.prog.innerHTML=''; showBpm();
 }
 
 const CAND = [];
@@ -365,6 +378,15 @@ for(let r=0;r<12;r++) for(const q in QUAL){
   let n=0; for(const v of t) n+=v*v; n=Math.sqrt(n);
   CAND.push({root:r, q, name:NOTE[r]+QUAL[q].sfx, t, n, four:QUAL[q].iv.length===4});
 }
+const N_ID = CAND.length, NSTATE = CAND.length+1;
+const MAJ = [0,2,4,5,7,9,11];
+const DIA = []; // DIA[key][ci] = 그 조의 다이어토닉 코드인지
+for(let k=0;k<12;k++){ const set=new Set(MAJ.map(x=>(x+k)%12)); DIA.push(CAND.map(c=>QUAL[c.q].iv.every(iv=>set.has((c.root+iv)%12)))); }
+
+const B = () => bp*tempoMul;
+function gridFloor(t){ const eb=B(); return phase+Math.floor((t-phase)/eb)*eb; }
+function nextGrid(t){ const eb=B(); return phase+(Math.floor((t+0.5*eb-phase)/eb)+1)*eb; }
+function showBpm(){ const e=$('bpm'); if(e) e.textContent='♩ '+Math.round(60/B()); }
 
 function analyzeTick(){
   const now = ctx.currentTime;
@@ -392,42 +414,123 @@ function analyzeTick(){
   }
   els.meter.style.width = Math.max(0,Math.min(100,(maxDb+80)*1.6))+'%';
   const silent = maxDb < -68;
+
+  // --- 박자 단위로 모으기 ---
+  const ft = now - FFT_LAG;
+  if(!acc) acc = newAcc(gridFloor(ft));
+  let nb = nextGrid(acc.t0), fin=false;
+  while(ft >= nb){ finishBeat(nb); acc = newAcc(nb); nb = nextGrid(nb); fin=true; }
   if(!silent){
     let n=0; for(const v of ch) n+=v*v; n=Math.sqrt(n)||1;
     let bm=0; for(const v of bs) bm=Math.max(bm,v); bm=bm||1;
-    for(let i=0;i<12;i++){ chromaS[i]=chromaS[i]*0.78+0.22*(ch[i]/n); bassS[i]=bassS[i]*0.8+0.2*(bs[i]/bm); }
-  }
-  // score
-  let best=null, bestS=-1;
+    for(let i=0;i<12;i++){ acc.ch[i]+=ch[i]/n; acc.bs[i]+=bs[i]/bm; }
+    acc.n++;
+  } else acc.sil++;
+  if(fin){ estimateTempo(now); resegment(now); }
+  while(onsets.length && onsets[0]<now-40) onsets.shift();
+}
+function newAcc(t0){ return {t0, ch:new Float32Array(12), bs:new Float32Array(12), n:0, sil:0}; }
+function finishBeat(t1){
+  const silent = acc.n < Math.max(1,(acc.n+acc.sil)*0.3);
+  beats.push({t:acc.t0, t1, ch:acc.ch, bs:acc.bs, silent, g:beatG++, ci:-1});
   if(!silent){
-    let n=0; for(const v of chromaS) n+=v*v; n=Math.sqrt(n)||1;
-    for(const c of CAND){
-      let s=0; for(let i=0;i<12;i++) s+=chromaS[i]*c.t[i];
-      s = s/(n*c.n) + 0.22*bassS[c.root] - (c.four?0.025:0) + (c.name===curName?0.04:0);
-      if(s>bestS){bestS=s; best=c;}
-    }
+    let n=0; for(const v of acc.ch) n+=v*v; n=Math.sqrt(n)||1;
+    for(let i=0;i<12;i++) keyCh[i]=keyCh[i]*0.985+acc.ch[i]/n;
+    keyBeats++;
+    let bk=-1, bv=-1; for(let k=0;k<12;k++){ let v=0; for(const x of MAJ) v+=keyCh[(k+x)%12]; if(v>bv){bv=v;bk=k;} }
+    keyPc=bk;
   }
-  const name = best ? best.name : 'N';
-  if(name===curName){ pendName=null; pendCount=0; }
-  else{
-    if(name!==pendName){ pendName=name; pendStart=now; pendCount=0; }
-    if(++pendCount >= (name==='N'?12:6)){
-      curName=name; pendName=null;
-      segments.push({t:pendStart-0.275, name, root:best?best.root:-1, q:best?best.q:null});
-      addProg(name);
-    }
-  }
-  const cut = now - 40;
-  while(segments.length>2 && segments[1].t<cut) segments.shift();
-  while(onsets.length && onsets[0]<cut) onsets.shift();
 }
 
-window.__rcl = () => ({onsets:onsets.slice(), segs:segments.map(s=>[s.t,s.name]), kicks:(window.__kicks||[]).slice()});
-const progList=[];
-function addProg(name){
-  if(name==='N') return;
-  progList.push(name); if(progList.length>10) progList.shift();
+// 킥 온셋으로 템포/박 위치 추정 (위상 일관성 + 100bpm 근처 선호)
+function estimateTempo(now){
+  const os = onsets.filter(o=>o>now-16); if(os.length<6) return;
+  let bestS=-1, est=0;
+  // 킥 간격 자기상관: 박의 정수배 간격에 온셋 쌍이 몰리는 주기 (싱코페이션에도 강함)
+  const D=[]; for(let i=0;i<os.length;i++) for(let j=i+1;j<os.length;j++){ const d=os[j]-os[i]; if(d>4.2) break; D.push(d); }
+  const A = L => { let v=0; for(const d of D){ const x=(d-L)/0.03; if(x>-4&&x<4) v+=Math.exp(-0.5*x*x); } return v; };
+  for(let p=0.33;p<=1.1;p+=0.004){
+    const K=Math.max(1,Math.floor(4.0/p)); let v=0; for(let k=1;k<=K;k++) v+=A(k*p);
+    const s = v/K * Math.exp(-0.5*Math.pow(Math.log2(p/0.6)/0.6,2));
+    if(s>bestS){ bestS=s; est=p; }
+  }
+  if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.8 + est*0.2; bpCandN=0; }
+  else if(bpCand && Math.abs(est-bpCand)/bpCand < 0.05){ if(++bpCandN>=3){ bp=est; bpCandN=0; } }
+  else { bpCand=est; bpCandN=1; }
+  let re=0, im=0; for(const o of os){ const a=2*Math.PI*o/bp; re+=Math.cos(a); im+=Math.sin(a); }
+  phase = (((Math.atan2(im,re)/(2*Math.PI))*bp)%bp+bp)%bp;
+  showBpm();
 }
+
+function beatScores(b){
+  const s = new Float32Array(NSTATE);
+  if(b.silent){ s[N_ID]=1; return s; }
+  let n=0; for(const v of b.ch) n+=v*v; n=Math.sqrt(n)||1;
+  let bm=0; for(const v of b.bs) bm=Math.max(bm,v); bm=bm||1;
+  const dia = keyBeats>=8 && keyPc>=0 ? DIA[keyPc] : null;
+  for(let ci=0;ci<CAND.length;ci++){
+    const c=CAND[ci]; let d=0; for(let i=0;i<12;i++) d+=b.ch[i]*c.t[i];
+    s[ci] = d/(n*c.n) + 0.22*b.bs[c.root]/bm - (c.four?0.03:0) + (dia&&dia[ci]?0.04:0);
+  }
+  s[N_ID] = 0.3;
+  return s;
+}
+
+// 코드는 (g - off) % hold === 0 인 박에서만 바뀔 수 있음
+function viterbi(sc, g0, off, init){
+  const n=sc.length, back=[]; let dp=null;
+  const can = g => (((g-off)%hold)+hold)%hold===0;
+  for(let i=0;i<n;i++){
+    const nd=new Float32Array(NSTATE), bk=new Int16Array(NSTATE), c=can(g0+i);
+    if(i===0){
+      for(let s=0;s<NSTATE;s++){
+        if(init<0 || s===init){ nd[s]=sc[0][s]; bk[s]=s; }
+        else if(c){ nd[s]=sc[0][s]-CHG_P; bk[s]=init; }
+        else nd[s]=-Infinity;
+      }
+    } else {
+      let bi=0; for(let s=1;s<NSTATE;s++) if(dp[s]>dp[bi]) bi=s;
+      const sw = c ? dp[bi]-CHG_P : -Infinity;
+      for(let s=0;s<NSTATE;s++){
+        if(dp[s]>=sw){ nd[s]=sc[i][s]+dp[s]; bk[s]=s; } else { nd[s]=sc[i][s]+sw; bk[s]=bi; }
+      }
+    }
+    back.push(bk); dp=nd;
+  }
+  let best=0; for(let s=1;s<NSTATE;s++) if(dp[s]>dp[best]) best=s;
+  const total=dp[best], path=new Array(n);
+  for(let i=n-1;i>=0;i--){ path[i]=best; best=back[i][best]; }
+  return {total, path};
+}
+
+function resegment(now){
+  const n=beats.length; if(!n) return;
+  const sc = beats.map(beatScores);
+  // 1) 마디 시작 위치 고르기 (최근 32박 기준, 지금 위치 유지 쪽으로 약간 가산)
+  const a=Math.max(0,n-32); let bo=barOff%hold, bt=-Infinity;
+  for(let off=0;off<hold;off++){
+    const r=viterbi(sc.slice(a), beats[a].g, off, -1).total + (off===barOff%hold?0.25:0);
+    if(r>bt){ bt=r; bo=off; }
+  }
+  barOff=bo;
+  // 2) 아직 안 굳은 구간만 다시 판정
+  const F=frozenN;
+  if(F<n){ const r=viterbi(sc.slice(F), beats[F].g, barOff, F>0?beats[F-1].ci:-1); r.path.forEach((ci,i)=>beats[F+i].ci=ci); }
+  // 3) 곧 재생될 구간은 고정 (화면에서 코드가 갑자기 바뀌지 않게)
+  const horizon = now - delaySec - syncOff + 1.2;
+  while(frozenN<n && beats[frozenN].t1<horizon) frozenN++;
+  let cut=0; while(cut<n-1 && beats[cut].t1<now-45) cut++;
+  if(cut){ beats.splice(0,cut); frozenN=Math.max(0,frozenN-cut); }
+  const seg=[];
+  for(const b of beats){
+    const p=seg[seg.length-1]; if(p && p.ci===b.ci) continue;
+    const c=CAND[b.ci];
+    seg.push(c?{t:b.t,name:c.name,root:c.root,q:c.q,ci:b.ci}:{t:b.t,name:'N',root:-1,q:null,ci:b.ci});
+  }
+  segments=seg;
+}
+
+window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name]), kicks:(window.__kicks||[]).slice()});
 
 // ---------- Rendering ----------
 const tl=$('timeline'), bd=$('board'), tctx=tl.getContext('2d'), bctx=bd.getContext('2d');
@@ -445,31 +548,28 @@ function nameHTML(d){
   const r=NOTE[d.root]; return r+'<span class="q">'+d.name.slice(r.length)+'</span>';
 }
 
-function beatLen(){
-  const os=onsets.slice(-24), iv=[];
-  for(let i=1;i<os.length;i++){ const d=os[i]-os[i-1]; if(d>0.25&&d<1.1) iv.push(d); }
-  if(iv.length<4) return 0.7; iv.sort((a,b)=>a-b); return iv[iv.length>>1];
-}
 function segAt(t){ let r=null; for(const g of segments){ if(g.t<=t) r=g; else break; } return r; }
+// 박 그리드 (지난 박 + 지금 박 + 앞으로 이어질 박)
+function gridAt(from, to){
+  const G=[]; for(const b of beats) if(b.t>=from && b.t<=to) G.push({t:b.t, g:b.g});
+  if(acc){ const eb=B(); let t=acc.t0, g=beatG; while(t<=to){ if(t>=from) G.push({t,g}); t+=eb; g++; } }
+  return G;
+}
+// 치는 타이밍: 킥이 아니라 박 그리드에 맞춰 일정하게 (4비트 ↓↓↓↓ / 8비트 ↓↑↓↑)
 function buildEvents(from, to){
-  const T=[];
-  for(const g of segments) if(g.name!=='N' && g.t>=from && g.t<=to) T.push({t:g.t, chg:true});
-  if(level!=='super') for(const o of onsets) if(o>=from && o<=to) T.push({t:o});
-  T.sort((a,b)=>a.t-b.t);
-  const M=[]; for(const e of T){ const p=M[M.length-1]; if(p && e.t-p.t<0.13){ p.chg=p.chg||e.chg; } else M.push({t:e.t, chg:!!e.chg}); }
-  const b=beatLen()*(level==='super'?2:1), F=[];
-  for(let i=0;i<M.length;i++){ F.push(M[i]); const n=M[i+1]; if(!n) break; let t=M[i].t+b; while(t<n.t-0.6*b){ F.push({t, chg:false}); t+=b; } }
-  const ev=[]; let down=true;
-  for(let i=0;i<F.length;i++){
-    const e=F[i], d=dispOf(segAt(e.t+0.15)); if(!d) continue;
-    if(e.chg) down=true;
-    const v=d.v;
-    if(pattern==='strum' || level==='super'){ ev.push({t:e.t, notes:v.frets.slice(), dir:(down||level==='super')?'↓':'↑', chg:e.chg}); down=!down; }
+  const G=gridAt(from,to), eb=B(), ev=[]; let prevKey=null;
+  for(let i=0;i<G.length;i++){
+    const b=G[i], len=(G[i+1]?G[i+1].t:b.t+eb)-b.t;
+    const d=dispOf(segAt(b.t+0.05)); if(!d){ prevKey=null; continue; }
+    const chg = d.name!==prevKey; prevKey=d.name;
+    let hits=null;
+    if(pattern==='e8') hits=[{t:b.t,dir:'↓'},{t:b.t+len/2,dir:'↑'}];
+    else if(pattern==='q4') hits=[{t:b.t,dir:'↓'}];
+    if(hits){ hits.forEach((h,k)=>{ if(h.t<=to) ev.push({t:h.t, notes:d.v.frets.slice(), dir:h.dir, chg:chg&&k===0}); }); }
     else{
-      const gap=Math.min((F[i+1]?F[i+1].t:e.t+b)-e.t, 1.5);
-      const order=[0,1,2,3,4,5].filter(j=>v.frets[j]!=null);
-      const k=Math.max(1,Math.min(order.length, Math.floor(gap/0.12))), dt=gap/k;
-      for(let m=0;m<k;m++){ const notes=[null,null,null,null,null,null]; notes[order[m]]=v.frets[order[m]]; ev.push({t:e.t+m*dt, notes, arp:true, chg:e.chg&&m===0}); }
+      const order=[0,1,2,3,4,5].filter(j=>d.v.frets[j]!=null);
+      const k=Math.max(1,Math.min(order.length, Math.floor(len/0.12))), dt=len/k;
+      for(let m=0;m<k;m++){ const notes=[null,null,null,null,null,null]; notes[order[m]]=d.v.frets[order[m]]; ev.push({t:b.t+m*dt, notes, arp:true, chg:chg&&m===0}); }
     }
   }
   return ev;
