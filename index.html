@@ -48,7 +48,7 @@
   #help .close{float:right}
   input[type=file]{display:none}
   .seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;margin-left:-1px}
-  .seg button.on,#btnGtr.on,#btnVar.on{border-color:var(--acc2);color:var(--acc2);background:#38e0c41a}
+  .seg button.on,#btnGtr.on,#btnVar.on,#btnDyn.on{border-color:var(--acc2);color:var(--acc2);background:#38e0c41a}
 </style>
 </head>
 <body>
@@ -66,6 +66,7 @@
   <div class="seg pt"><button data-pt="q4">↓ 4비트</button><button data-pt="e8" class="on">↓↑ 8비트</button><button data-pt="arp">♪ 아르페지오</button></div>
   <div class="seg hd" title="코드가 바뀔 수 있는 최소 단위"><button data-hd="2">2박</button><button data-hd="4" class="on">1마디</button><button data-hd="8">2마디</button></div>
   <div class="seg tp" title="템포가 반/두 배로 잡히면 눌러"><button id="tHalf">½</button><button id="bpm" disabled style="cursor:default">♩ --</button><button id="tDbl">×2</button></div>
+  <button id="btnDyn" class="on">🎚 세기 반영 ON</button>
   <button id="btnVar" class="on">🎲 변주 ON</button>
   <button id="btnGtr">🎸 내 기타소리 OFF</button>
   <div class="spacer"></div>
@@ -103,6 +104,7 @@
   </ol>
   <div class="warn">⚠ "전체 화면" 공유 말고 꼭 <b>탭</b>으로 공유해 (화면+시스템 오디오면 딜레이된 소리가 다시 잡혀서 무한 루프됨).<br>
   전부 파워코드. 예) G5 = 6번줄 3프렛 + 5번줄 5프렛, C5 = 5번줄 3프렛 + 4번줄 5프렛. 소리가 확 커지는 <b>🔥 하이라이트</b>에선 8비트를 ↓↓↓↓ 다운으로만 침.<br>
+  🎚 <b>세기 반영</b> = 곡이 조용한 마디는 첫 박에 ↓ 한 번 치고 울리기, 보통은 고른 패턴대로, 시끄러운 🔥 마디는 8분 다운으로 탕탕.<br>
   🎲 <b>변주</b>(8비트일 때) = 같은 코드가 2마디 넘게 가면 살짝 양념: 마디 끝 <b>띵가</b>(옥타브 근음→5도 한 음씩) · <b>부기 터치</b>(업스트로크만 5→7) · <b>칩 ✕</b>(2·4박 줄 막고 칙).<br>
   🐣 <b>하</b> = 처음부터 끝까지 2줄 파워코드.<br>
   🙂 <b>중</b>(기본) = 평소 2줄 파워코드, 하이라이트에선 3줄(옥타브 추가)로 두껍게.<br>
@@ -206,7 +208,7 @@ function voicing(root, q){
 const $ = id => document.getElementById(id);
 const els = {now:$('nowName'), nowSub:$('nowSub'), next:$('nextName'), countBar:$('countBar').firstElementChild,
   countTxt:$('countTxt'), prog:$('prog'), status:$('status'), meter:$('meter').firstElementChild};
-let level = 'mid', gtrOn = false, pattern = 'e8', varOn = true;
+let level = 'mid', gtrOn = false, pattern = 'e8', varOn = true, dynOn = true;
 let delaySec = 5, syncOff = 0;
 
 $('btnHelp').onclick = ()=> $('help').style.display='block';
@@ -214,6 +216,7 @@ $('btnHelpClose').onclick = ()=> $('help').style.display='none';
 document.querySelectorAll('.seg.lv button').forEach(b=>b.onclick=()=>{ level=b.dataset.lv; document.querySelectorAll('.seg.lv button').forEach(x=>x.classList.toggle('on',x===b)); lastNowKey=''; });
 document.querySelectorAll('.seg.pt button').forEach(b=>b.onclick=()=>{ pattern=b.dataset.pt; document.querySelectorAll('.seg.pt button').forEach(x=>x.classList.toggle('on',x===b)); });
 document.querySelectorAll('.seg.hd button').forEach(b=>b.onclick=()=>{ hold=+b.dataset.hd; barOff%=hold; document.querySelectorAll('.seg.hd button').forEach(x=>x.classList.toggle('on',x===b)); });
+$('btnDyn').onclick = e => { dynOn=!dynOn; e.target.classList.toggle('on',dynOn); e.target.textContent='🎚 세기 반영 '+(dynOn?'ON':'OFF'); };
 $('btnVar').onclick = e => { varOn=!varOn; e.target.classList.toggle('on',varOn); e.target.textContent='🎲 변주 '+(varOn?'ON':'OFF'); };
 $('tHalf').onclick = ()=>{ tempoMul=Math.max(0.5,tempoMul/2); showBpm(); };
 $('tDbl').onclick = ()=>{ tempoMul=Math.min(2,tempoMul*2); showBpm(); };
@@ -225,7 +228,8 @@ $('sync').oninput = e => { syncOff=+e.target.value; $('syncV').textContent=(sync
 // ---------- Audio graph ----------
 let ctx, input, analyser, lowAnalyser, delayNode, outGain, timer=null;
 let srcNode=null, stream=null, mediaEl=null, demo=null;
-let fbuf, tbuf, binPc, binF, kMin, kMax, kBassMax;
+let fbuf, tbuf, binPc, binF, kMin, kMax, kBassMax, envAnalyser, envSpec, envPrev;
+let envT=[], envV=[];   // 전대역 온셋 세기(스펙트럴 플럭스) 기록 — 템포·박 위치 추정용
 
 function ensureCtx(){
   if(ctx) return;
@@ -234,9 +238,11 @@ function ensureCtx(){
   analyser = ctx.createAnalyser(); analyser.fftSize = 16384; analyser.smoothingTimeConstant = 0;
   const lp = ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=140;
   lowAnalyser = ctx.createAnalyser(); lowAnalyser.fftSize = 1024;
+  envAnalyser = ctx.createAnalyser(); envAnalyser.fftSize = 1024; envAnalyser.smoothingTimeConstant = 0;
+  envSpec = new Float32Array(512); envPrev = new Float32Array(512).fill(-90);
   delayNode = ctx.createDelay(10); delayNode.delayTime.value = delaySec;
   outGain = ctx.createGain(); outGain.gain.value = +$('vol').value;
-  input.connect(analyser); input.connect(lp); lp.connect(lowAnalyser);
+  input.connect(analyser); input.connect(lp); input.connect(envAnalyser); lp.connect(lowAnalyser);
   input.connect(delayNode); delayNode.connect(outGain); outGain.connect(ctx.destination);
 
   const N = analyser.frequencyBinCount, hz = ctx.sampleRate/analyser.fftSize;
@@ -324,7 +330,7 @@ function playEv(e, at){
   const up = e.dir==='↑';
   idx.forEach((j,k)=>{
     const s=ctx.createBufferSource(); s.buffer=ksBuf(OPEN_MIDI[j]+e.notes[j]);
-    const g=ctx.createGain(); const st=t+k*(e.arp?0:e.mute?0.006:0.011); g.gain.setValueAtTime(e.mute?0.14:e.arp?0.34:up?0.2:0.3,st);
+    const g=ctx.createGain(); const st=t+k*(e.arp?0:e.mute?0.006:0.011); g.gain.setValueAtTime(e.mute?0.14:e.arp?0.34:up?0.2:e.soft?0.2:0.3,st);
     if(e.mute) g.gain.setTargetAtTime(0,st+0.012,0.008);
     else if(up) g.gain.setTargetAtTime(0,st+0.13,0.04);
     s.connect(g); g.connect(gtrBus); s.start(st); s.stop(st+2.2); voices.push(g);
@@ -370,14 +376,14 @@ function makeDemo(){
 // 재생이 딜레이만큼 늦으니까 아직 안 나온 구간은 뒤에 들어온 박자까지 보고 다시 판단함.
 const FFT_LAG = 0.17;      // 16384 FFT 창 중심 지연(초)
 const CHG_P = 0.35;        // 코드 바꿀 때 벌점 — 클수록 덜 바뀜
-const HI_ON = 2.5, HI_OFF = 1.0;  // 하이라이트 판정: 곡 중간값보다 몇 dB 커야 켜짐/유지
+const HI_ON = 2.0, HI_OFF = 0.8, Q_ON = 2.0, Q_OFF = 0.8;  // 조용 판정: 중간값보다 몇 dB 작아야  // 하이라이트 판정: 곡 중간값보다 몇 dB 커야 켜짐/유지
 let beats=[], onsets=[], segments=[], acc=null, frozenN=0, beatG=0;
 let bp=0.7, phase=0, bpCand=0, bpCandN=0, tempoMul=1, hold=4, barOff=0;
 let keyCh=new Float32Array(12), keyPc=-1, keyBeats=0;
 let prevLow=0, fluxHist=[], lastOnset=-1, tick=0;
 
 function resetState(){
-  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0; bigErrN=0;
+  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0; bigErrN=0; envT=[]; envV=[];
   bp=0.7; phase=0; bpCand=0; bpCandN=0; barOff=0;
   keyCh.fill(0); keyPc=-1; keyBeats=0;
   prevLow=0; fluxHist=[]; lastOnset=-1;
@@ -420,6 +426,12 @@ function analyzeTick(){
   const sd = Math.sqrt(fluxHist.reduce((a,b)=>a+(b-mean)*(b-mean),0)/fluxHist.length);
   if(flux > mean+2*sd && flux>0.01 && now-lastOnset>0.18){ lastOnset=now; onsets.push(now-0.02); }
 
+  // --- 전대역 온셋 세기: 킥·스네어·하이햇이 새로 튀어나오는 정도 ---
+  envAnalyser.getFloatFrequencyData(envSpec);
+  let fx=0; for(let k=2;k<200;k++){ const a=Math.max(envSpec[k],-90), b=envPrev[k]; if(a>b) fx+=a-b; envPrev[k]=a; }
+  envT.push(now+0.003); envV.push(fx);   // 측정상 실제 박보다 ~15ms 빨라서 보정
+  while(envT.length && envT[0]<now-20){ envT.shift(); envV.shift(); }
+
   if((tick++)%2) return; // chroma every 40ms
   analyser.getFloatFrequencyData(fbuf);
   const ch = new Float32Array(12), bs = new Float32Array(12);
@@ -452,7 +464,7 @@ function analyzeTick(){
 function newAcc(t0){ return {t0, t1:nextBeatEnd(t0), ch:new Float32Array(12), bs:new Float32Array(12), n:0, sil:0, e:0}; }
 function finishBeat(t1){
   const silent = acc.n < Math.max(1,(acc.n+acc.sil)*0.3);
-  beats.push({t:acc.t0, t1, ch:acc.ch, bs:acc.bs, silent, g:beatG++, ci:-1, hi:false, e: acc.n ? 10*Math.log10(acc.e/acc.n+1e-12) : -120});
+  beats.push({t:acc.t0, t1, ch:acc.ch, bs:acc.bs, silent, g:beatG++, ci:-1, hi:false, lvl:1, e: acc.n ? 10*Math.log10(acc.e/acc.n+1e-12) : -120});
   if(!silent){
     let n=0; for(const v of acc.ch) n+=v*v; n=Math.sqrt(n)||1;
     for(let i=0;i<12;i++) keyCh[i]=keyCh[i]*0.985+acc.ch[i]/n;
@@ -463,22 +475,40 @@ function finishBeat(t1){
 }
 
 // 킥 온셋으로 템포/박 위치 추정 (위상 일관성 + 100bpm 근처 선호)
+// 템포 = 온셋 세기 기록의 자기상관 피크, 박 위치 = 강한 온셋이 가장 많이 겹치는 위치
 function estimateTempo(now){
-  const os = onsets.filter(o=>o>now-16); if(os.length<6) return;
-  let bestS=-1, est=0;
-  // 킥 간격 자기상관: 박의 정수배 간격에 온셋 쌍이 몰리는 주기 (싱코페이션에도 강함)
-  const D=[]; for(let i=0;i<os.length;i++) for(let j=i+1;j<os.length;j++){ const d=os[j]-os[i]; if(d>4.2) break; D.push(d); }
-  const A = L => { let v=0; for(const d of D){ const x=(d-L)/0.03; if(x>-4&&x<4) v+=Math.exp(-0.5*x*x); } return v; };
-  for(let p=0.33;p<=1.1;p+=0.004){
-    const K=Math.max(1,Math.floor(4.0/p)); let v=0; for(let k=1;k<=K;k++) v+=A(k*p);
-    const s = v/K * Math.exp(-0.5*Math.pow(Math.log2(p/0.6)/0.6,2));
-    if(s>bestS){ bestS=s; est=p; }
+  if(envT.length<250) return;
+  const dt=0.01, T1=envT[envT.length-1], T0=Math.max(envT[0], T1-12), n=Math.floor((T1-T0)/dt);
+  if(n<400) return;
+  const x=new Float32Array(n);
+  for(let i=0,j=0;i<n;i++){
+    const t=T0+i*dt; while(j<envT.length-2 && envT[j+1]<t) j++;
+    const a=envT[j], b=envT[j+1], u=b>a?Math.min(1,Math.max(0,(t-a)/(b-a))):0;
+    x[i]=envV[j]+(envV[j+1]-envV[j])*u;
   }
-  if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.93 + est*0.07; bpCandN=0; }
+  // 이동평균 빼고 양수만 (지속음 제거, 튀어나오는 부분만)
+  const w=20, cs=new Float64Array(n+1); for(let i=0;i<n;i++) cs[i+1]=cs[i]+x[i];
+  const y=new Float32Array(n);
+  for(let i=0;i<n;i++){ const lo=Math.max(0,i-w), hi=Math.min(n,i+w+1); y[i]=Math.max(0, x[i]-(cs[hi]-cs[lo])/(hi-lo)); }
+  const acM={}; const ac=L=>{ if(acM[L]!=null) return acM[L]; let v=0; for(let i=L;i<n;i++) v+=y[i]*y[i-L]; return acM[L]=v/(n-L); };
+  const prior=L=>Math.exp(-0.5*Math.pow(Math.log2(L*dt/0.55)/0.7,2));
+  const sc=L=>(ac(L)+0.5*ac(2*L))*prior(L);
+  let bestL=0, bestS=-1; for(let L=30;L<=110;L++){ const v=sc(L); if(v>bestS){ bestS=v; bestL=L; } }
+  if(bestS<=0) return;
+  const s0=sc(bestL-1), s2=sc(bestL+1), den=s0-2*bestS+s2;
+  const est=(bestL + (den<0 ? 0.5*(s0-s2)/den : 0))*dt;
+  if(Math.abs(est-bp)/bp < 0.08){ bp = bp*0.9 + est*0.1; bpCandN=0; }
   else if(bpCand && Math.abs(est-bpCand)/bpCand < 0.05){ if(++bpCandN>=3){ bp=est; bpCandN=0; } }
   else { bpCand=est; bpCandN=1; }
-  let re=0, im=0; for(const o of os){ const a=2*Math.PI*o/bp; re+=Math.cos(a); im+=Math.sin(a); }
-  phase = (((Math.atan2(im,re)/(2*Math.PI))*bp)%bp+bp)%bp;
+  // 박 위치: 최근 것에 가중치 두고 박 간격마다 온셋 세기 합이 최대인 오프셋
+  const P=bp/dt; let bo=0, bv=-1;
+  for(let o=0;o<P;o+=0.5){
+    let v=0, wk=1;
+    for(let k=0;;k++){ const i=Math.round(n-1-o-k*P); if(i<1) break; v+=wk*Math.max(y[i-1],y[i],y[i+1]||0); wk*=0.96; }
+    if(v>bv){ bv=v; bo=o; }
+  }
+  const tb=T0+(n-1-bo)*dt;
+  phase=((tb%bp)+bp)%bp;
   showBpm();
 }
 
@@ -538,13 +568,17 @@ function resegment(now){
   if(F<n){ const r=viterbi(sc.slice(F), beats[F].g, barOff, F>0?beats[F-1].ci:-1); r.path.forEach((ci,i)=>beats[F+i].ci=ci); }
   // 2-1) 하이라이트(곡 평균보다 확 커지는 구간) — 코드 단위 경계에서만 켜지고 꺼짐
   const es=beats.filter(b=>!b.silent).map(b=>b.e).sort((x,y)=>x-y);
+  // 세기 3단계 lvl: 0 조용(한 번 치고 울리기) / 1 보통 / 2 하이라이트(탕탕) — 마디(4박) 경계에서만 바뀜
   for(let i=F;i<n;i++){
-    const prev = i>0 ? beats[i-1].hi : false;
-    if(es.length<16 || (((beats[i].g-barOff)%hold)+hold)%hold!==0){ beats[i].hi = es.length<16 ? false : prev; continue; }
-    const med=es[es.length>>1]; let sm=0, c=0;
-    for(let j=i;j<Math.min(n,i+hold);j++) if(!beats[j].silent){ sm+=beats[j].e; c++; }
-    if(!c){ beats[i].hi=prev; continue; }
-    sm/=c; beats[i].hi = prev ? sm>med+HI_OFF : sm>med+HI_ON;
+    const prev = i>0 ? beats[i-1].lvl : 1;
+    if(es.length<16 || (((beats[i].g-barOff)%4)+4)%4!==0){ beats[i].lvl = es.length<16 ? 1 : prev; beats[i].hi = beats[i].lvl===2; continue; }
+    // 기준 = 하위 20%와 상위 20%의 가운데 (조용/시끄러운 구간이 반반인 곡에서도 양쪽 다 잡히게)
+    const med=(es[Math.floor(es.length*0.2)]+es[Math.floor(es.length*0.8)])/2; let sm=0, c=0;
+    for(let j=i;j<Math.min(n,i+4);j++) if(!beats[j].silent){ sm+=beats[j].e; c++; }
+    if(!c){ beats[i].lvl=prev; beats[i].hi=prev===2; continue; }
+    sm/=c;
+    const L = (prev===2 ? sm>med+HI_OFF : sm>med+HI_ON) ? 2 : (prev===0 ? sm<med-Q_OFF : sm<med-Q_ON) ? 0 : 1;
+    beats[i].lvl=L; beats[i].hi=L===2;
   }
   // 3) 확정: 뒤에 코드 단위 하나만큼 더 들었거나, 곧 재생될 박은 고정 (확정된 악보는 다시 안 바뀜)
   const horizon = Math.max(now - delaySec - syncOff + 2.0, now - FFT_LAG - hold*B());
@@ -554,14 +588,14 @@ function resegment(now){
   const seg=[]; let runG=null, runCi=-2;
   for(const b of beats){
     if(b.ci!==runCi){ runCi=b.ci; runG=b.g; }
-    const p=seg[seg.length-1]; if(p && p.ci===b.ci && p.hi===b.hi) continue;
+    const p=seg[seg.length-1]; if(p && p.ci===b.ci && p.lvl===b.lvl) continue;
     const c=CAND[b.ci];
-    seg.push(c?{t:b.t,name:c.name,root:c.root,q:c.q,ci:b.ci,hi:b.hi,runG}:{t:b.t,name:'N',root:-1,q:null,ci:b.ci,hi:b.hi,runG});
+    seg.push(c?{t:b.t,name:c.name,root:c.root,q:c.q,ci:b.ci,hi:b.hi,lvl:b.lvl,runG}:{t:b.t,name:'N',root:-1,q:null,ci:b.ci,hi:b.hi,lvl:b.lvl,runG});
   }
   segments=seg;
 }
 
-window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.hi?1:0]), clk:[beatG, acc?acc.t1:0, B()], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
+window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.lvl]), clk:[beatG, acc?acc.t1:0, B()], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
 
 // ---------- Rendering ----------
 const tl=$('timeline'), bd=$('board'), tctx=tl.getContext('2d'), bctx=bd.getContext('2d');
@@ -619,7 +653,13 @@ function buildEvents(from, to){
       }
     }
     else if(pattern==='q4') hits=[{t:b.t,dir:'↓'}];
-    if(hits){ hits.forEach((h,k)=>{ if(h.t<=to) ev.push({t:h.t, notes:h.notes||base.slice(), dir:h.dir, mute:h.mute, arp:h.single, tag:k!==0?'':bi===3&&(vk===1||vk===3)?'띵가':bi===0&&(vk===0||vk===2)?VAR_NAME[vk]:'', chg:chg&&k===0}); }); }
+    // 세기 반영: 조용하면 마디 첫 박에 한 번만 치고 울리기, 하이라이트면 8분 다운으로 탕탕
+    if(hits && dynOn){
+      const pos=(((b.g-barOff)%4)+4)%4;
+      if(sg.lvl===0) hits = pos===0 ? [{t:b.t,dir:'↓',soft:true}] : [];
+      else if(sg.lvl===2 && pattern==='q4') hits=[{t:b.t,dir:'↓'},{t:b.t+len/2,dir:'↓'}];
+    }
+    if(hits){ hits.forEach((h,k)=>{ if(h.t<=to) ev.push({t:h.t, notes:h.notes||base.slice(), dir:h.dir, mute:h.mute, soft:h.soft, arp:h.single, tag:k!==0?'':bi===3&&(vk===1||vk===3)?'띵가':bi===0&&(vk===0||vk===2)?VAR_NAME[vk]:'', chg:chg&&k===0}); }); }
     else{
       const order=[0,1,2,3,4,5].filter(j=>d.v.frets[j]!=null);
       const k=Math.max(1,Math.min(order.length, Math.floor(len/0.12))), dt=len/k;
