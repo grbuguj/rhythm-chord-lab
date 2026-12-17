@@ -303,6 +303,8 @@ $('btnDemo').onclick = async () => {
   startRun('데모 루프 (Am7 → Dm7 → Fmaj7 → E7, 4마디마다 조용/크게)');
 };
 $('btnStop').onclick = stopAll;
+// 테스트용: 외부에서 만든 소리를 입력으로 넣기
+window.__rclStart = (mk, label) => { ensureCtx(); ctx.resume(); disconnectSource(); const node = mk(ctx); srcNode = node; node.connect(input); startRun(label||'테스트'); return ctx; };
 
 // ---------- My guitar (Karplus-Strong clean tone) ----------
 const OPEN_MIDI=[40,45,50,55,59,64];
@@ -492,8 +494,11 @@ function estimateTempo(now){
   const y=new Float32Array(n);
   for(let i=0;i<n;i++){ const lo=Math.max(0,i-w), hi=Math.min(n,i+w+1); y[i]=Math.max(0, x[i]-(cs[hi]-cs[lo])/(hi-lo)); }
   const acM={}; const ac=L=>{ if(acM[L]!=null) return acM[L]; let v=0; for(let i=L;i<n;i++) v+=y[i]*y[i-L]; return acM[L]=v/(n-L); };
-  const prior=L=>Math.exp(-0.5*Math.pow(Math.log2(L*dt/0.55)/0.7,2));
-  const sc=L=>(ac(L)+0.5*ac(2*L))*prior(L);
+  // 힙합 체감 템포(70~100) 쪽을 선호, 2박·4박(한 마디) 뒤에도 같은 모양이 반복되는 간격을 박으로
+  // (예전엔 트랩의 점8분 킥 때문에 1.5박을 박으로 잡거나, 로파이 8분 하이햇 때문에 두 배로 잡았음)
+  const prior=L=>Math.exp(-0.5*Math.pow(Math.log2(L*dt/0.68)/0.6,2));
+  // 박을 반·4등분한 자리(8분·16분 하이햇)도 맞아야 진짜 박 — 트랩 점8분 킥(1.5박 간격)에 안 끌려가게
+  const sc=L=>(ac(L)+0.5*ac(2*L)+0.6*ac(4*L)+0.5*ac(Math.round(L/2))+1.2*ac(Math.round(L/4)))*prior(L);
   let bestL=0, bestS=-1; for(let L=30;L<=110;L++){ const v=sc(L); if(v>bestS){ bestS=v; bestL=L; } }
   if(bestS<=0) return;
   const s0=sc(bestL-1), s2=sc(bestL+1), den=s0-2*bestS+s2;
@@ -624,6 +629,7 @@ function resegment(now){
   segments=seg;
 }
 
+window.__env = () => ({envT, envV});
 window.__rcl = () => ({bpm:60/B(), barOff, hold, key:keyPc, onsets:onsets.slice(), segs:segments.map(s=>[+s.t.toFixed(2),s.name,s.lvl]), clk:[beatG, acc?acc.t1:0, B()], est:[phase, bp], bt: beats.slice(-40).map(b=>[b.g,b.t]), blen: beats.slice(-16).map(b=>+(b.t1-b.t).toFixed(3)), tentT: frozenN<beats.length ? beats[frozenN].t : null, now: ctx ? ctx.currentTime : 0, kicks:(window.__kicks||[]).slice()});
 
 // ---------- Rendering ----------
