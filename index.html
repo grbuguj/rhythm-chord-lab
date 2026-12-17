@@ -415,13 +415,13 @@ function makeDemo(){
 const FFT_LAG = 0.17;      // 16384 FFT 창 중심 지연(초)
 const CHG_P = 0.35;        // 코드 바꿀 때 벌점 — 클수록 덜 바뀜
 const HI_ON = 2.0, HI_OFF = 0.8, Q_ON = 2.0, Q_OFF = 0.8;  // 조용 판정: 중간값보다 몇 dB 작아야  // 하이라이트 판정: 곡 중간값보다 몇 dB 커야 켜짐/유지
-let beats=[], onsets=[], segments=[], acc=null, frozenN=0, beatG=0;
+let beats=[], onsets=[], segments=[], acc=null, frozenN=0, beatG=0, capStart=null;
 let bp=0.7, phase=0, bpCand=0, bpCandN=0, tempoMul=1, hold=4, barOff=0;
 let keyCh=new Float32Array(12), keyPc=-1, keyBeats=0;
 let prevLow=0, fluxHist=[], lastOnset=-1, tick=0;
 
 function resetState(){
-  beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0; bigErrN=0; envT=[]; envV=[];
+  capStart=null; beats=[]; onsets=[]; segments=[]; acc=null; frozenN=0; beatG=0; bigErrN=0; envT=[]; envV=[];
   bp=0.7; phase=0; bpCand=0; bpCandN=0; barOff=0;
   keyCh.fill(0); keyPc=-1; keyBeats=0;
   prevLow=0; fluxHist=[]; lastOnset=-1;
@@ -655,7 +655,11 @@ function resegment(now, full){
   }
   // 3) 확정: 뒤에 코드 단위 하나만큼 더 들었거나, 곧 재생될 박은 고정 (확정된 악보는 다시 안 바뀜)
   if(full) frozenN=n;   // 곡 전체 분석: 전부 확정
-  const horizon = full ? -Infinity : Math.min(now - delaySec - syncOff + 2.0, now - FFT_LAG - hold*B());  // 재생 2초 전까지 최대한 늦게 확정 (딜레이만큼 뒤 소리를 더 듣고 판단)
+  // 들어온 뒤 4초(또는 코드 단위 하나)만 더 들어보고 바로 확정 → 딜레이 15초면 재생보다 ~10초 먼저 악보가 뜸
+  // 단, 처음 10초는 템포가 아직 안 잡혀서 확정 안 함 (그래도 재생 시작 전엔 뜸). 재생 2초 전 박은 무조건 확정.
+  if(capStart==null) capStart=now;
+  const early = now-capStart<10 ? -Infinity : now - FFT_LAG - Math.max(hold*B(), 4.0);
+  const horizon = full ? -Infinity : Math.max(now - delaySec - syncOff + 2.0, early);
   while(frozenN<n && beats[frozenN].t1<horizon) frozenN++;
   let cut=0; while(!full && cut<n-1 && beats[cut].t1<now-45) cut++;
   if(cut){ beats.splice(0,cut); frozenN=Math.max(0,frozenN-cut); }
@@ -715,7 +719,6 @@ async function analyzeSong(buf, prog){
   const prior=Lg=>Math.exp(-0.5*Math.pow(Math.log2(Lg*dt/0.68)/0.6,2));
   const acx=x=>{ const c=Math.round(x); let m=0; for(let d=-2;d<=2;d++) if(c+d>0) m=Math.max(m,ac(c+d)); return m; };
   const sc=Lg=>{ const h=acx(Lg/2), q=acx(Lg/4); return (ac(Lg)+0.5*acx(2*Lg)+0.6*acx(4*Lg)+0.5*h+1.2*q+1.5*Math.min(h,q))*prior(Lg); };
-  window.__offDbg={ac, sc, prior, dt};
   const Lmin=Math.round(0.3/dt), Lmax=Math.round(1.1/dt);
   let bestL=Lmin, bestS=-1; for(let Lg=Lmin;Lg<=Lmax;Lg++){ const v=sc(Lg); if(v>bestS){ bestS=v; bestL=Lg; } }
   const s0=sc(bestL-1), s2=sc(bestL+1), den=s0-2*bestS+s2;
